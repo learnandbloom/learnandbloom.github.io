@@ -38,6 +38,8 @@
     <div class="mode-grid" role="group" aria-label="Chế độ đọc">
      <button class="mode" data-mode="word">🔤 Từng từ</button>
      <button class="mode" data-mode="natural">▶ Nghe tự nhiên</button>
+     <button class="mode hidden" data-mode="newnatural" aria-label="Giọng mới tự nhiên">🔊 Tự nhiên mới</button>
+     <button class="mode hidden" data-mode="newslow" aria-label="Giọng mới chậm rõ">🐢 Chậm, rõ</button>
      <button class="mode" data-mode="repeat">↻ Nghe & nhắc lại</button>
      <button class="mode" data-mode="self">☼ Tự đọc</button>
     </div>
@@ -51,6 +53,7 @@
       <button class="btn fontbtn" id="smaller" aria-label="Giảm cỡ chữ">A−</button><button class="btn fontbtn" id="larger" aria-label="Tăng cỡ chữ">A+</button>
      </div>
     </div>
+    <p class="hidden" id="pilotNote" style="font-size:14px;color:var(--muted);margin:8px 0">Thử giọng mới ở truyện 01: hai chế độ mới tô sáng theo câu. Các truyện khác giữ âm thanh hiện tại.</p>
     <div class="status" id="status" role="status" aria-live="polite"></div>
     <div class="passage" id="passage" lang="en-US"></div>
     <section class="question hidden" id="question"><h3>Read & answer aloud</h3><p id="questionText" lang="en-US"></p><button class="btn" id="questionListen">🔊 Nghe câu hỏi</button></section>
@@ -72,7 +75,7 @@ const $=id=>document.getElementById(id);
 const key='littleReadersReadAlong_v1';
 const defaults={current:1,vol:1,done:[],font:31,rate:.85,mode:'word',voice:''};
 let saved={};try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch(_){}
-const state={...defaults,...saved};state.current=Math.min(180,Math.max(1,Number(state.current)||1));state.vol=Math.ceil(state.current/60);state.done=Array.isArray(state.done)?[...new Set(state.done.filter(n=>Number.isInteger(n)&&n>=1&&n<=180))]:[];state.font=Math.min(47,Math.max(22,Number(state.font)||31));if(!['word','natural','repeat','self'].includes(state.mode))state.mode='word';if(![.65,.85,1,1.15].includes(Number(state.rate)))state.rate=.85;
+const state={...defaults,...saved};state.current=Math.min(180,Math.max(1,Number(state.current)||1));state.vol=Math.ceil(state.current/60);state.done=Array.isArray(state.done)?[...new Set(state.done.filter(n=>Number.isInteger(n)&&n>=1&&n<=180))]:[];state.font=Math.min(47,Math.max(22,Number(state.font)||31));if(!['word','natural','repeat','self','newnatural','newslow'].includes(state.mode))state.mode='word';if(![.65,.85,1,1.15].includes(Number(state.rate)))state.rate=.85;
 const hasSpeech=typeof Audio!=='undefined';
 let tokens=[],sentences=[],activeWord=null,activeSentence=null;
 let serial=0,run=null,repeatNext=0,waitRepeat=false,audioPlayer=null,raf=0;
@@ -92,6 +95,11 @@ function status(s){$('status').textContent=s}
 function setFont(){document.documentElement.style.setProperty('--size',state.font+'px');$('smaller').disabled=state.font<=22;$('larger').disabled=state.font>=47}
 function setTheme(){const [a,b]=colors[state.vol-1];document.documentElement.style.setProperty('--accent',a);document.documentElement.style.setProperty('--soft',b)}
 function getCurrent(){return stories[state.current-1]}
+function newMode(){return state.current===1&&['newnatural','newslow'].includes(state.mode)}
+const newAudio={
+ newnatural:{url:'hat-natural.mp3',starts:[.4,2.85,5.65,8.7,11.3],ends:[2.4,5.15,8.2,10.8,13.8]},
+ newslow:{url:'hat-slow.mp3',starts:[.5,4.8,10,15.2,19.1],ends:[4.1,9.3,14.5,18.4,23.1]}
+};
 function clearHighlight(){if(activeWord)activeWord.classList.remove('active');if(activeSentence)activeSentence.classList.remove('active-sentence');activeWord=activeSentence=null;document.querySelectorAll('.word-chip.speaking').forEach(el=>el.classList.remove('speaking'))}
 function highlight(tok){if(activeWord)activeWord.classList.remove('active');activeWord=tok?.el||null;if(activeWord)activeWord.classList.add('active')}
 function highlightSentence(sentence){if(activeSentence)activeSentence.classList.remove('active-sentence');activeSentence=sentence?.el||null;if(activeSentence)activeSentence.classList.add('active-sentence')}
@@ -112,7 +120,7 @@ function normalizeWord(text){return text.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/
 function completePlayback(){abort();status('Đã nghe hết truyện. Bé thử tự đọc lại nhé!')}
 function playback(b64, opts={}){
  if(!b64){reportUnavailable();return}
- const id=serial;let a=new Audio();audioPlayer=a;a.preload='auto';a.src='data:audio/mpeg;base64,'+b64;a.playbackRate=Number(state.rate);a.preservesPitch=true;
+ const id=serial;let a=new Audio();audioPlayer=a;a.preload='auto';a.src=opts.url?b64:'data:audio/mpeg;base64,'+b64;a.playbackRate=opts.fixedRate?1:Number(state.rate);a.preservesPitch=true;
  const seek=opts.from||0;let seeked=seek===0;let finished=false;
  const end=()=>{if(id!==serial||finished)return;finished=true;cancelAnimationFrame(raf);a.pause();opts.end?.()};
  const seekTo=()=>{if(id===serial&&!seeked){try{a.currentTime=seek;seeked=true}catch(_){}}};
@@ -124,6 +132,11 @@ function playback(b64, opts={}){
  status('Đang tải và phát âm thanh…');try{const promise=a.play();if(promise&&promise.catch)promise.catch(()=>{if(id===serial){abort();status('Chưa phát được. Hãy bấm nghe lại và kiểm tra âm lượng.')}})}catch(_){abort();reportUnavailable()}
 }
 function playStory(repeatIndex=null){
+ if(newMode()){
+  const sample=newAudio[state.mode];
+  playback(sample.url,{url:true,fixedRate:true,begin:()=>status(state.mode==='newslow'?'Đang nghe giọng chậm, rõ · tô sáng theo câu':'Đang nghe giọng tự nhiên mới · tô sáng theo câu'),tick:t=>{const i=sample.starts.findIndex((v,k)=>t>=v&&t<sample.ends[k]);highlightSentence(i<0?null:sentences[i])},end:completePlayback});
+  return;
+ }
  const data=audioData()?.stories[String(state.current)];if(!data){prepareAudio();return}
  const wordMode=state.mode==='word';const marks=wordMode?data.wt:data.nt;
  let first=0,last=marks.length-1,from=0,to=null;
@@ -131,7 +144,7 @@ function playStory(repeatIndex=null){
  playback(wordMode?data.word:data.natural,{from,to,begin:()=>status(wordMode?'Đang đọc từng từ':repeatIndex!==null?'Nghe câu '+(repeatIndex+1)+'/'+sentences.length:'Đang nghe cả truyện'),tick:t=>{let ix=-1;for(let i=first;i<=last;i++){if(t>=marks[i][0]-.015&&t<marks[i][1]+.02){ix=i;break}}highlight(ix>=0?tokens[ix]:null);},end:()=>{if(repeatIndex!==null){abort(false);repeatNext=repeatIndex+1;waitRepeat=repeatNext<sentences.length;activeControls();status(waitRepeat?'Bé nhắc lại câu vừa nghe, sau đó bấm “Câu tiếp”.':'Đã nghe hết. Bé nhắc lại câu cuối rồi tự đọc cả truyện.')}else completePlayback()}});
 }
 function start(){
- if(state.mode==='self')return;if(!audioData()){prepareAudio();return}
+ if(state.mode==='self')return;if(!newMode()&&!audioData()){prepareAudio();return}
  if(run){abort(false);status('Đã dừng.');return}
  const next=state.mode==='repeat'&&waitRepeat?repeatNext:0;abort(false);waitRepeat=false;repeatNext=next;run=state.mode;activeControls();playStory(state.mode==='repeat'?next:null);
 }
@@ -177,13 +190,13 @@ function updateProgress(){
  for(let v=1;v<=3;v++)$('count'+v).textContent=state.done.filter(n=>Math.ceil(n/60)===v).length+'/60';
  const done=state.done.includes(state.current);$('complete').classList.toggle('done',done);$('complete').textContent=done?'✓ Đã hoàn thành':'✓ Đã đọc xong';$('complete').setAttribute('aria-pressed',String(done));
 }
-function setMode(mode){abort();state.mode=mode;document.querySelectorAll('.mode').forEach(b=>{b.classList.toggle('active',b.dataset.mode===mode);b.setAttribute('aria-pressed',String(b.dataset.mode===mode))});activeControls();save();
- const msg={word:'Đọc từng từ, tô sáng chính xác theo từng lượt phát.',natural:'Nghe tự nhiên theo câu và tô sáng từ đang đọc.',repeat:'Nghe từng câu, dừng để bé nhắc lại.',self:'Bé tự đọc; chạm vào từ khó nếu cần nghe.'};
+function setMode(mode){abort();if(state.current!==1&&['newnatural','newslow'].includes(mode))mode='natural';state.mode=mode; $('rate').disabled=newMode();document.querySelectorAll('.mode').forEach(b=>{b.classList.toggle('active',b.dataset.mode===mode);b.setAttribute('aria-pressed',String(b.dataset.mode===mode))});activeControls();save();
+ const msg={newnatural:'Giọng mới tự nhiên, tốc độ thu sẵn; tô sáng theo câu.',newslow:'Giọng mới chậm, rõ, tốc độ thu sẵn; tô sáng theo câu.',word:'Đọc từng từ, tô sáng chính xác theo từng lượt phát.',natural:'Nghe tự nhiên theo câu và tô sáng từ đang đọc.',repeat:'Nghe từng câu, dừng để bé nhắc lại.',self:'Bé tự đọc; chạm vào từ khó nếu cần nghe.'};
  hasSpeech?status(msg[mode]):reportUnavailable()
 }
 function openStory(n,scroll=false){
  if(n<1||n>180)return;
- abort();state.current=n;state.vol=Math.ceil(n/60);setTheme();const s=getCurrent();
+ abort();state.current=n;state.vol=Math.ceil(n/60);for(const m of ['newnatural','newslow'])document.querySelector('[data-mode='+m+']').classList.toggle('hidden',n!==1);$('pilotNote').classList.toggle('hidden',n!==1);setTheme();const s=getCurrent();
  $('title').textContent=String(s.n).padStart(2,'0')+'. '+s.title;
  $('storyPosition').textContent='VOLUME '+state.vol+' · STORY '+String(s.n).padStart(2,'0');$('groupTag').textContent=s.group;
  $('practice').replaceChildren();s.focus.forEach(w=>{const chip=document.createElement('button');chip.className='word-chip';chip.textContent=w;chip.setAttribute('lang','en-US');chip.title='Listen to '+w;chip.onclick=()=>speakOne(w,null,chip);$('practice').append(chip)});
